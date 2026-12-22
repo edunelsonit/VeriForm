@@ -198,11 +198,16 @@ def update_tables(cassref, surname, first, other, dob, sex):
     conn.close()
 
 
-def format_entry_value(value):
+def format_entry_value(value, column=None):
     if value is None:
         return ""
     if isinstance(value, bytes):
         return f"[BLOB: {len(value)} bytes]"
+    if column is not None and column.casefold() == "sex":
+        if value in (1, "1"):
+            return "Male"
+        if value in (2, "2"):
+            return "Female"
     return str(value)
 
 
@@ -716,7 +721,10 @@ class EntriesViewer(ctk.CTkToplevel):
             self.tree.insert(
                 "",
                 "end",
-                values=tuple(format_entry_value(value) for value in row),
+                values=tuple(
+                    format_entry_value(value, column)
+                    for column, value in zip(columns, row)
+                ),
                 image=passport_photo,
                 tags=("evenrow" if index % 2 == 0 else "oddrow",),
             )

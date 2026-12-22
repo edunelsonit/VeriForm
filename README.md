@@ -68,7 +68,7 @@ From the Entries window, choose a task and, where needed, select a CentreNo:
 
 Use **Search names** to find students by surname, first name, or other name in the currently displayed list. Search is case-insensitive; **Clear** removes the name filter.
 
-The table includes all Entries columns, passport thumbnails, and the image BLOB byte size rather than raw binary. Missing images show a placeholder; unreadable images are marked and reported.
+The table includes all Entries columns, passport thumbnails, and the image BLOB byte size rather than raw binary. Sex values `1` and `2` display as Male and Female. Missing images show a placeholder; unreadable images are marked and reported.
 
 ## Build
 
