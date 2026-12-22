@@ -9,12 +9,60 @@ const statusMessage = document.querySelector("#app-status");
 const resultsSummary = document.querySelector("#results-summary");
 const installButton = document.querySelector("#install-button");
 const pwaStatus = document.querySelector("#pwa-status");
+const loginCard = document.querySelector("#login-card");
+const loginForm = document.querySelector("#login-form");
+const loginButton = document.querySelector("#login-button");
+const loginStatus = document.querySelector("#login-status");
+const usernameInput = document.querySelector("#username-input");
+const passwordInput = document.querySelector("#password-input");
+const studentApp = document.querySelector("#student-app");
+const signoutButton = document.querySelector("#signout-button");
+const API_BASE_URL = ["localhost", "127.0.0.1"].includes(location.hostname)
+  ? ""
+  : "http://127.0.0.1:8765";
 
 let visibleRecords = 0;
 let pendingInstallPrompt = null;
+let accessToken = null;
+const passportObjectUrls = new Set();
+const passportObserver = "IntersectionObserver" in window
+  ? new IntersectionObserver((observations) => {
+    for (const observation of observations) {
+      if (observation.isIntersecting) {
+        passportObserver.unobserve(observation.target);
+        loadPassport(observation.target);
+      }
+    }
+  }, { rootMargin: "120px" })
+  : null;
 
-async function requestJson(url) {
-  const response = await fetch(url, { cache: "no-store" });
+async function requestApi(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (accessToken) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
+  try {
+    const response = await fetch(`${API_BASE_URL}${url}`, {
+      ...options,
+      headers,
+      cache: "no-store",
+    });
+    if (response.status === 401 && url !== "/api/login") {
+      returnToLogin("Your local session expired. Sign in again.");
+    }
+    return response;
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        "Cannot reach the local companion. Start VeriFormCompanion.exe on this PC and try again.",
+      );
+    }
+    throw error;
+  }
+}
+
+async function requestJson(url, options) {
+  const response = await requestApi(url, options);
   let payload;
   try {
     payload = await response.json();
@@ -35,6 +83,31 @@ function showStatus(message, isError = false) {
 function setExportEnabled(enabled) {
   txtButton.disabled = !enabled;
   pdfButton.disabled = !enabled;
+}
+
+function clearRecordView() {
+  if (passportObserver) {
+    for (const image of rowsContainer.querySelectorAll("img.passport")) {
+      passportObserver.unobserve(image);
+    }
+  }
+  for (const objectUrl of passportObjectUrls) {
+    URL.revokeObjectURL(objectUrl);
+  }
+  passportObjectUrls.clear();
+  rowsContainer.replaceChildren();
+  visibleRecords = 0;
+  setExportEnabled(false);
+}
+
+function returnToLogin(message) {
+  accessToken = null;
+  clearRecordView();
+  studentApp.hidden = true;
+  loginCard.hidden = false;
+  signoutButton.hidden = true;
+  passwordInput.value = "";
+  loginStatus.textContent = message;
 }
 
 function showEmptyMessage(message) {
@@ -66,7 +139,7 @@ function makePassportCell(record) {
 
   const image = document.createElement("img");
   image.className = "passport";
-  image.src = record.passport_url;
+  image.dataset.passportUrl = record.passport_url;
   image.alt = `Passport for ${record.name}`;
   image.loading = "lazy";
   image.onerror = () => {
@@ -76,7 +149,39 @@ function makePassportCell(record) {
     image.replaceWith(placeholder);
   };
   cell.append(image);
+  if (passportObserver) {
+    passportObserver.observe(image);
+  } else {
+    loadPassport(image);
+  }
   return cell;
+}
+
+async function loadPassport(image) {
+  try {
+    const response = await requestApi(image.dataset.passportUrl);
+    if (!response.ok) {
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+      throw new Error(payload?.error || `Passport request failed (${response.status}).`);
+    }
+    const objectUrl = URL.createObjectURL(await response.blob());
+    if (!image.isConnected) {
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
+    passportObjectUrls.add(objectUrl);
+    image.src = objectUrl;
+  } catch {
+    const placeholder = document.createElement("span");
+    placeholder.className = "passport-placeholder";
+    placeholder.textContent = "Unavailable";
+    image.replaceWith(placeholder);
+  }
 }
 
 function formatImageSize(size) {
@@ -90,6 +195,7 @@ function formatImageSize(size) {
 }
 
 function renderRecords(records) {
+  clearRecordView();
   rowsContainer.replaceChildren();
   if (!records.length) {
     showEmptyMessage("No students match this CentreNo and name search.");

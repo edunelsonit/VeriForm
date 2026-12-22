@@ -1,12 +1,20 @@
 import argparse
+import base64
+import collections
 import csv
+import getpass
+import hashlib
+import hmac
 import io
 import json
 import mimetypes
+import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
+import time
 import webbrowser
 from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -20,12 +28,154 @@ WEB_DIRECTORY = BUNDLE_DIRECTORY / "web"
 DATABASE_PATH = Path(
     r"C:\26KG2365-X45C7-4CEF-G3FA-AWQ44R7YE325\W_A_E_C_D_a_t_a_b_a_s_e.cnt"
 )
+HOSTED_APP_URL = "https://nelsonict.com.ng/"
+HOSTED_APP_ORIGINS = {
+    "https://nelsonict.com.ng",
+    "https://www.nelsonict.com.ng",
+}
 NO_REGISTRATION_MESSAGE = (
     "WAEC 2026 student data was not found on this PC. This means no students "
     "have been registered on this computer for the WAEC 2026 examination."
 )
+NO_ACCOUNTS_MESSAGE = (
+    "No VeriForm staff account is configured for this Windows user. "
+    "Run VeriFormCompanion.exe --add-user to create one."
+)
+PASSWORD_ITERATIONS = 310_000
+SESSION_LIFETIME_SECONDS = 8 * 60 * 60
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_WINDOW_SECONDS = 60
+MAX_REQUEST_BYTES = 4096
+
+active_sessions = {}
+session_lock = threading.Lock()
+failed_login_times = collections.deque()
+login_lock = threading.Lock()
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+
+def user_store_path():
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        root = Path(local_app_data)
+    else:
+        root = Path.home() / "AppData" / "Local"
+    return root / "VeriForm" / "users.json"
+
+
+def load_local_users():
+    path = user_store_path()
+    try:
+        users = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Could not read the local VeriForm staff accounts.") from exc
+
+    if not isinstance(users, list) or any(
+        not isinstance(user, dict)
+        or not all(isinstance(user.get(key), str) for key in (
+            "username", "salt", "password_hash",
+        ))
+        for user in users
+    ):
+        raise RuntimeError("The local VeriForm staff account file is invalid.")
+    return users
+
+
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        PASSWORD_ITERATIONS,
+    )
+
+
+def add_local_user(username, password):
+    username = username.strip()
+    if not username or len(username) > 64:
+        raise ValueError("Username must be between 1 and 64 characters.")
+    if len(password) < 12:
+        raise ValueError("Password must be at least 12 characters.")
+
+    users = load_local_users()
+    if any(user["username"].casefold() == username.casefold() for user in users):
+        raise ValueError("That username already exists on this PC.")
+
+    salt = secrets.token_bytes(16)
+    users.append({
+        "username": username,
+        "salt": salt.hex(),
+        "password_hash": password_hash(password, salt).hex(),
+    })
+    path = user_store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_suffix(".tmp")
+    try:
+        temporary_path.write_text(
+            json.dumps(users, indent=2),
+            encoding="utf-8",
+        )
+        os.replace(temporary_path, path)
+        if os.name != "nt":
+            os.chmod(path, 0o600)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    return username
+
+
+def verify_local_password(user, password):
+    try:
+        salt = bytes.fromhex(user["salt"])
+        expected_hash = bytes.fromhex(user["password_hash"])
+    except ValueError as exc:
+        raise RuntimeError("The local VeriForm staff account file is invalid.") from exc
+    return hmac.compare_digest(password_hash(password, salt), expected_hash)
+
+
+def login_is_rate_limited():
+    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
+    with login_lock:
+        while failed_login_times and failed_login_times[0] <= cutoff:
+            failed_login_times.popleft()
+        return len(failed_login_times) >= MAX_LOGIN_ATTEMPTS
+
+
+def record_failed_login():
+    with login_lock:
+        failed_login_times.append(time.monotonic())
+
+
+def clear_failed_logins():
+    with login_lock:
+        failed_login_times.clear()
+
+
+def create_session(username):
+    token = secrets.token_urlsafe(32)
+    expires_at = time.time() + SESSION_LIFETIME_SECONDS
+    with session_lock:
+        active_sessions[token] = (username, expires_at)
+    return token
+
+
+def authenticated_username(token):
+    if not token:
+        return None
+    now = time.time()
+    with session_lock:
+        expired = [
+            session_token
+            for session_token, (_, expires_at) in active_sessions.items()
+            if expires_at <= now
+        ]
+        for session_token in expired:
+            del active_sessions[session_token]
+        session = active_sessions.get(token)
+    return session[0] if session else None
 
 
 def connect_database(database_path):
@@ -262,6 +412,31 @@ def make_handler(database_path):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(WEB_DIRECTORY), **kwargs)
 
+        def local_request(self):
+            host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
+            return self.client_address[0] in {"127.0.0.1", "::1"} and host in {
+                "127.0.0.1",
+                "localhost",
+            }
+
+        def allowed_origin(self, origin):
+            if origin in HOSTED_APP_ORIGINS:
+                return origin
+            if not origin:
+                return None
+            try:
+                parsed = urlsplit(origin)
+                port = parsed.port
+            except ValueError:
+                return None
+            if (
+                parsed.scheme == "http"
+                and parsed.hostname in {"127.0.0.1", "localhost"}
+                and port == self.server.server_port
+            ):
+                return origin
+            return None
+
         def end_headers(self):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -271,6 +446,13 @@ def make_handler(database_path):
                 "script-src 'self'; connect-src 'self'; manifest-src 'self'; "
                 "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
             )
+            origin = self.allowed_origin(self.headers.get("Origin"))
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
+                self.send_header("Vary", "Origin")
+                if self.headers.get("Access-Control-Request-Private-Network") == "true":
+                    self.send_header("Access-Control-Allow-Private-Network", "true")
             super().end_headers()
 
         def log_message(self, format_string, *args):
@@ -304,12 +486,124 @@ def make_handler(database_path):
         def query_value(self, query, name):
             return parse_qs(query, keep_blank_values=True).get(name, [""])[0]
 
+        def require_session(self):
+            scheme, separator, token = self.headers.get("Authorization", "").partition(" ")
+            username = (
+                authenticated_username(token.strip())
+                if separator and scheme.casefold() == "bearer"
+                else None
+            )
+            if not username:
+                self.send_json(401, {"error": "Sign in with a local VeriForm staff account."})
+                return False
+            return True
+
+        def read_json_body(self):
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip()
+            if content_type.casefold() != "application/json":
+                self.send_json(415, {"error": "Content-Type must be application/json."})
+                return None
+            try:
+                content_length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self.send_json(400, {"error": "A valid Content-Length is required."})
+                return None
+            if not 1 <= content_length <= MAX_REQUEST_BYTES:
+                self.send_json(413, {"error": "Request body is empty or too large."})
+                return None
+            try:
+                payload = json.loads(self.rfile.read(content_length))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self.send_json(400, {"error": "Request body must be valid JSON."})
+                return None
+            if not isinstance(payload, dict):
+                self.send_json(400, {"error": "Request body must be a JSON object."})
+                return None
+            return payload
+
+        def do_OPTIONS(self):
+            if not self.local_request():
+                self.send_error(403, "VeriForm is available only on this computer.")
+                return
+            origin = self.allowed_origin(self.headers.get("Origin"))
+            if not origin:
+                self.send_error(403, "Website origin is not allowed.")
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.end_headers()
+
+        def do_POST(self):
+            if not self.local_request():
+                self.send_error(403, "VeriForm is available only on this computer.")
+                return
+            if not self.allowed_origin(self.headers.get("Origin")):
+                self.send_json(403, {"error": "Website origin is not allowed."})
+                return
+
+            try:
+                request = urlsplit(self.path)
+                if request.path == "/api/login":
+                    self.serve_login()
+                elif request.path == "/api/logout":
+                    if self.require_session():
+                        _, _, token = self.headers["Authorization"].partition(" ")
+                        with session_lock:
+                            active_sessions.pop(token.strip(), None)
+                        self.send_json(200, {"logged_out": True})
+                else:
+                    self.send_json(404, {"error": "API route not found."})
+            except RuntimeError as exc:
+                self.send_json(500, {"error": str(exc)})
+            except OSError as exc:
+                self.send_json(500, {"error": f"Request failed: {exc}"})
+
+        def serve_login(self):
+            users = load_local_users()
+            if not users:
+                self.send_json(503, {"error": NO_ACCOUNTS_MESSAGE})
+                return
+            if login_is_rate_limited():
+                self.send_json(429, {"error": "Too many sign-in attempts. Try again in one minute."})
+                return
+
+            payload = self.read_json_body()
+            if payload is None:
+                return
+            username = payload.get("username")
+            password = payload.get("password")
+            if (
+                not isinstance(username, str)
+                or not isinstance(password, str)
+                or not 1 <= len(username) <= 64
+                or not 1 <= len(password) <= 256
+            ):
+                self.send_json(400, {"error": "Enter a valid username and password."})
+                return
+
+            user = next(
+                (
+                    candidate for candidate in users
+                    if candidate["username"].casefold() == username.strip().casefold()
+                ),
+                None,
+            )
+            if not user or not verify_local_password(user, password):
+                record_failed_login()
+                self.send_json(401, {"error": "Username or password is incorrect."})
+                return
+
+            clear_failed_logins()
+            self.send_json(200, {
+                "access_token": create_session(user["username"]),
+                "username": user["username"],
+                "expires_in": SESSION_LIFETIME_SECONDS,
+            })
+
         def do_GET(self):
-            host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
-            if self.client_address[0] not in {"127.0.0.1", "::1"} or host not in {
-                "127.0.0.1",
-                "localhost",
-            }:
+            if not self.local_request():
                 self.send_error(403, "VeriForm is available only on this computer.")
                 return
 
@@ -319,6 +613,8 @@ def make_handler(database_path):
                 return
 
             try:
+                if request.path.startswith("/api/") and not self.require_session():
+                    return
                 if request.path == "/api/centres":
                     self.send_json(200, {"centres": fetch_centres(database_path)})
                 elif request.path == "/api/entries":
@@ -341,6 +637,8 @@ def make_handler(database_path):
                 self.send_json(500, {"error": f"Database request failed: {exc}"})
             except OSError as exc:
                 self.send_json(500, {"error": f"Request failed: {exc}"})
+            except RuntimeError as exc:
+                self.send_json(500, {"error": str(exc)})
 
         def selected_centre_and_search(self, query):
             centre_code = self.query_value(query, "centre").strip()
@@ -414,6 +712,15 @@ def parse_port(value):
     return port
 
 
+def prompt_add_user():
+    username = input("Staff username: ").strip()
+    password = getpass.getpass("Password (at least 12 characters): ")
+    confirmation = getpass.getpass("Confirm password: ")
+    if password != confirmation:
+        raise ValueError("Passwords do not match.")
+    return add_local_user(username, password)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Run the local VeriForm browser app for viewing student entries."
@@ -430,10 +737,32 @@ def main(argv=None):
         action="store_true",
         help="Start the local server without opening a browser tab.",
     )
+    parser.add_argument(
+        "--add-user",
+        action="store_true",
+        help="Add a local staff login for this Windows user.",
+    )
     args = parser.parse_args(argv)
+
+    if args.add_user:
+        try:
+            username = prompt_add_user()
+        except (EOFError, OSError, RuntimeError, ValueError) as exc:
+            parser.error(str(exc))
+        except KeyboardInterrupt:
+            print("\nStaff account creation cancelled.", file=sys.stderr)
+            return 1
+        print(f"Staff account '{username}' created for this Windows user.")
+        return 0
 
     if not WEB_DIRECTORY.is_dir():
         parser.error(f"Web assets folder not found: {WEB_DIRECTORY}")
+
+    try:
+        if not load_local_users():
+            print(NO_ACCOUNTS_MESSAGE, file=sys.stderr)
+    except RuntimeError as exc:
+        parser.error(str(exc))
 
     if args.db.is_file():
         try:
@@ -450,10 +779,11 @@ def main(argv=None):
     )
     server.daemon_threads = True
     address = f"http://127.0.0.1:{server.server_port}/"
-    print(f"VeriForm browser app is available at {address}")
-    print("This server is limited to this computer. Press Ctrl+C to stop.")
+    print(f"VeriForm local companion is listening on {address}")
+    print(f"Open {HOSTED_APP_URL} to access the hosted browser app.")
+    print("The companion is available only on this computer. Press Ctrl+C to stop.")
     if not args.no_browser:
-        threading.Timer(0.7, webbrowser.open, args=(address,)).start()
+        threading.Timer(0.7, webbrowser.open, args=(HOSTED_APP_URL,)).start()
 
     try:
         server.serve_forever()

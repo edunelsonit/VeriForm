@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#123b68">
-  <meta name="description" content="View and export VeriForm student entries locally.">
+  <meta name="description" content="Securely view this computer's VeriForm student entries.">
   <title>VeriForm Student Entries</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest">
@@ -21,7 +21,10 @@
       </div>
     </div>
     <div class="header-actions">
-      <span class="local-badge"><span aria-hidden="true"></span> This computer only</span>
+      <span class="local-badge"><span aria-hidden="true"></span> This PC's records</span>
+      <button id="signout-button" class="button button-outline" type="button" hidden>
+        Sign out
+      </button>
       <button id="install-button" class="button button-outline" type="button" hidden>
         Install app
       </button>
@@ -29,6 +32,33 @@
   </header>
 
   <main>
+    <section id="login-card" class="login-card">
+      <div>
+        <p class="eyebrow">STAFF ACCESS</p>
+        <h2>Sign in to VeriForm</h2>
+        <p class="intro-copy">Start VeriFormCompanion.exe on this PC, then use a local staff account.</p>
+      </div>
+      <form id="login-form" class="login-form">
+        <label class="control" for="username-input">
+          <span>Username</span>
+          <input id="username-input" name="username" maxlength="64"
+                 autocomplete="username" required>
+        </label>
+        <label class="control" for="password-input">
+          <span>Password</span>
+          <input id="password-input" name="password" type="password"
+                 autocomplete="current-password" required>
+        </label>
+        <button id="login-button" class="button button-primary" type="submit">
+          Sign in
+        </button>
+      </form>
+      <p id="login-status" class="status login-status" role="status">
+        Student data stays on this PC; the hosted site does not store it.
+      </p>
+    </section>
+
+    <div id="student-app" hidden>
     <section class="intro">
       <div>
         <p class="eyebrow">ENTRIES</p>
@@ -99,6 +129,7 @@
     </section>
 
     <p id="pwa-status" class="pwa-status"></p>
+    </div>
   </main>
 
   <footer>
