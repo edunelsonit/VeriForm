@@ -5,7 +5,7 @@ VeriForm is a desktop app for editing candidate biodata and viewing or exporting
 ## Features
 
 - Load a candidate by CASS reference and edit biodata.
-- View every row and column in `Entries`.
+- View student rows with the relevant biodata fields from `Entries`.
 - Show passport-image thumbnails from the `Entries.Image` BLOB in the student list.
 - Filter the Entries view by CentreNo. In the database, CentreNo is stored in `Entries.CentreCode`.
 - Search the visible list by partial surname, first name, or other name; matching ignores case and keeps the selected CentreNo filter.
@@ -68,7 +68,7 @@ From the Entries window, choose a task and, where needed, select a CentreNo:
 
 Use **Search names** to find students by surname, first name, or other name in the currently displayed list. Search is case-insensitive; **Clear** removes the name filter.
 
-The table includes all Entries columns, passport thumbnails, and the image BLOB byte size rather than raw binary. Sex values `1` and `2` display as Male and Female. Missing images show a placeholder; unreadable images are marked and reported.
+The student list hides `Origin`, `SponsorTypecode`, `UserID`, `eMail`, `LGAofOrigin`, `PushedOnline`, `Subject`, and `Cas` to keep the view focused. These fields remain in the database, and exports are unchanged. The list also shows passport thumbnails and the image BLOB byte size rather than raw binary. Sex values `1` and `2` display as Male and Female. Missing images show a placeholder; unreadable images are marked and reported.
 
 ## Build
 

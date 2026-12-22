@@ -29,6 +29,16 @@ OTHER_COL = "OtherName"
 DOB_COL = "DateOfBirth"
 SEX_COL = "Sex"
 PASSPORT_COL = "Image"  # BLOB
+HIDDEN_STUDENT_COLUMNS = {
+    "origin",
+    "sponsortypecode",
+    "userid",
+    "email",
+    "lgaoforigin",
+    "pushedonline",
+    "subject",
+    "cas",
+}
 
 ctk.set_appearance_mode("light")
 ctk.set_default_color_theme("blue")
@@ -88,6 +98,13 @@ def filter_entries_by_name(columns, rows, search_term):
             search_value in str(row[index] or "").casefold()
             for index in name_indexes
         )
+    ]
+
+
+def visible_student_column_indexes(columns):
+    return [
+        index for index, column in enumerate(columns)
+        if column.casefold() not in HIDDEN_STUDENT_COLUMNS
     ]
 
 
@@ -664,7 +681,9 @@ class EntriesViewer(ctk.CTkToplevel):
         if search_name.strip():
             record_summary += f" matching '{search_name.strip()}'"
         self.records_label.configure(text=record_summary)
-        self.tree.configure(columns=columns)
+        visible_indexes = visible_student_column_indexes(columns)
+        visible_columns = [columns[index] for index in visible_indexes]
+        self.tree.configure(columns=visible_columns)
         self.tree.heading("#0", text="Passport", anchor="center")
         self.tree.column(
             "#0", width=82, minwidth=82, stretch=False, anchor="center"
@@ -681,21 +700,13 @@ class EntriesViewer(ctk.CTkToplevel):
             "Sex": 75,
             "Disability": 140,
             "UseBraille": 100,
-            "Subject": 170,
-            "Cas": 190,
             "Image": 135,
-            "eMail": 225,
             "GSMNo": 135,
-            "Origin": 90,
-            "SponsorTypecode": 135,
-            "UserID": 160,
             "DateRegistered": 170,
             "DateLastAmmended": 180,
-            "PushedOnline": 125,
             "DatePushedOnline": 170,
-            "LGAofOrigin": 130,
         }
-        for column in columns:
+        for column in visible_columns:
             width = column_widths.get(column, 145)
             self.tree.heading(column, text=column, anchor="w")
             self.tree.column(
@@ -722,8 +733,8 @@ class EntriesViewer(ctk.CTkToplevel):
                 "",
                 "end",
                 values=tuple(
-                    format_entry_value(value, column)
-                    for column, value in zip(columns, row)
+                    format_entry_value(row[column_index], columns[column_index])
+                    for column_index in visible_indexes
                 ),
                 image=passport_photo,
                 tags=("evenrow" if index % 2 == 0 else "oddrow",),
