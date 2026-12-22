@@ -13,6 +13,10 @@ CONTACT_INFO = "📞 +234 906 446 1695   |   🌐 https://nelsonict.com.ng"
 
 # ================== DATABASE CONFIG ==================
 DB_PATH = r"C:\26KG2365-X45C7-4CEF-G3FA-AWQ44R7YE325\W_A_E_C_D_a_t_a_b_a_s_e.cnt"
+NO_REGISTRATION_MESSAGE = (
+    "WAEC 2026 student data was not found on this PC. This means no students "
+    "have been registered on this computer for the WAEC 2026 examination."
+)
 
 ENTRIES_TABLE = "Entries"
 TEMP_TABLE = "TempEntries"
@@ -982,5 +986,12 @@ class StandardEntryMenu(ctk.CTk):
 
 # ================== RUN ==================
 if __name__ == "__main__":
+    if not Path(DB_PATH).is_file():
+        messagebox.showinfo(
+            "WAEC 2026 Registration Not Found",
+            NO_REGISTRATION_MESSAGE,
+        )
+        raise SystemExit(0)
+
     app = StandardEntryMenu()
     app.mainloop()

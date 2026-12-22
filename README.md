@@ -37,6 +37,7 @@ C:\26KG2365-X45C7-4CEF-G3FA-AWQ44R7YE325\W_A_E_C_D_a_t_a_b_a_s_e.cnt
 ```
 
 The desktop and browser apps both use this fixed location by default. The database is not bundled into either executable.
+If the database folder or file is missing, the app explains that WAEC 2026 students have not been registered on this PC. It does not create an empty database.
 
 The database must include the `Entries` table and the related `Centres` and `Sex` tables used by school selection and PDF export.
 
