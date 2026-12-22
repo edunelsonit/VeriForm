@@ -54,7 +54,7 @@ async function requestApi(url, options = {}) {
   } catch (error) {
     if (error instanceof TypeError) {
       throw new Error(
-        "Cannot reach the local companion. Start VeriFormCompanion.exe on this PC and try again.",
+        "Cannot reach the local companion. Start VeriFormCompanion.exe on this PC and allow local-network access for the site if prompted.",
       );
     }
     throw error;
@@ -143,6 +143,7 @@ function makePassportCell(record) {
   image.alt = `Passport for ${record.name}`;
   image.loading = "lazy";
   image.onerror = () => {
+    showStatus("A passport image could not be displayed.", true);
     const placeholder = document.createElement("span");
     placeholder.className = "passport-placeholder";
     placeholder.textContent = "Unavailable";
@@ -176,7 +177,8 @@ async function loadPassport(image) {
     }
     passportObjectUrls.add(objectUrl);
     image.src = objectUrl;
-  } catch {
+  } catch (error) {
+    showStatus(error.message, true);
     const placeholder = document.createElement("span");
     placeholder.className = "passport-placeholder";
     placeholder.textContent = "Unavailable";
@@ -306,9 +308,7 @@ async function downloadExport(format) {
   });
   showStatus(`Preparing ${format.toUpperCase()} export…`);
   try {
-    const response = await fetch(`/api/export/${format}?${query}`, {
-      cache: "no-store",
-    });
+    const response = await requestApi(`/api/export/${format}?${query}`);
     if (!response.ok) {
       let payload;
       try {
@@ -336,6 +336,43 @@ async function downloadExport(format) {
     showStatus(error.message, true);
   }
 }
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  loginButton.disabled = true;
+  loginStatus.textContent = "Signing in…";
+  try {
+    const payload = await requestJson("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: usernameInput.value.trim(),
+        password: passwordInput.value,
+      }),
+    });
+    accessToken = payload.access_token;
+    passwordInput.value = "";
+    loginCard.hidden = true;
+    studentApp.hidden = false;
+    signoutButton.hidden = false;
+    await loadCentres();
+  } catch (error) {
+    passwordInput.value = "";
+    loginStatus.textContent = error.message;
+  } finally {
+    loginButton.disabled = false;
+  }
+});
+
+signoutButton.addEventListener("click", async () => {
+  let message = "Signed out.";
+  try {
+    await requestJson("/api/logout", { method: "POST" });
+  } catch (error) {
+    message = `Local sign-out could not be confirmed: ${error.message}`;
+  }
+  returnToLogin(message);
+});
 
 searchForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -371,7 +408,7 @@ installButton.addEventListener("click", async () => {
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("/service-worker.js")
     .then(() => {
-      pwaStatus.textContent = "App shell ready. Keep the local server running to access records.";
+      pwaStatus.textContent = "App shell ready. Keep the local companion running to access records.";
     })
     .catch(() => {
       pwaStatus.textContent = "PWA install support could not be enabled; browser access is still available.";
@@ -379,5 +416,3 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
 } else {
   pwaStatus.textContent = "PWA installation is not supported in this browser context.";
 }
-
-loadCentres();

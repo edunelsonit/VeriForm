@@ -442,7 +442,7 @@ def make_handler(database_path):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+                "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; "
                 "script-src 'self'; connect-src 'self'; manifest-src 'self'; "
                 "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
             )
@@ -561,6 +561,9 @@ def make_handler(database_path):
                 self.send_json(500, {"error": f"Request failed: {exc}"})
 
         def serve_login(self):
+            if not database_path.is_file():
+                self.send_json(404, {"error": NO_REGISTRATION_MESSAGE})
+                return
             users = load_local_users()
             if not users:
                 self.send_json(503, {"error": NO_ACCOUNTS_MESSAGE})
@@ -608,6 +611,10 @@ def make_handler(database_path):
                 return
 
             request = urlsplit(self.path)
+            origin = self.headers.get("Origin")
+            if request.path.startswith("/api/") and origin and not self.allowed_origin(origin):
+                self.send_json(403, {"error": "Website origin is not allowed."})
+                return
             if request.path.startswith("/api/") and not database_path.is_file():
                 self.send_json(404, {"error": NO_REGISTRATION_MESSAGE})
                 return
@@ -723,7 +730,7 @@ def prompt_add_user():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run the local VeriForm browser app for viewing student entries."
+        description="Run the local VeriForm companion for the hosted browser app."
     )
     parser.add_argument(
         "--db",

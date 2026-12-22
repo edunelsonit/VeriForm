@@ -1,4 +1,4 @@
-const CACHE_NAME = "veriform-shell-v2";
+const CACHE_NAME = "veriform-shell-v3";
 const APP_SHELL = [
   "/",
   "/styles.css",

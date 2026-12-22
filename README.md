@@ -11,7 +11,7 @@ VeriForm is a Windows app for editing candidate biodata and viewing or exporting
 - Search the visible list by partial surname, first name, or other name; matching ignores case and keeps the selected CentreNo filter.
 - Export students for the selected CentreNo to a tab-separated `.txt` file with CentreNo, name, date of birth, NIN, and phone number.
 - Export a student roster for the selected centre to PDF.
-- Use a local browser/PWA version to view and export Entries without opening the desktop GUI.
+- Use the hosted browser/PWA site with a local Windows companion to view and export Entries.
 
 ## Requirements
 
@@ -65,30 +65,48 @@ Use **Search names** to find students by surname, first name, or other name in t
 
 The student list hides `Origin`, `SponsorTypecode`, `UserID`, `eMail`, `LGAofOrigin`, `PushedOnline`, `Subject`, and `Cas` to keep the view focused. These fields remain in the database, and exports are unchanged. The list also shows passport thumbnails and the image BLOB byte size rather than raw binary. Sex values `1` and `2` display as Male and Female. Missing images show a placeholder; unreadable images are marked and reported.
 
-## Browser and PWA version
+## Hosted browser and PWA
 
-The browser version is a read-only Entries viewer. It supports CentreNo selection, name search, passport thumbnails, and TXT/PDF export. It does not update candidate records.
+The public site at `https://nelsonict.com.ng/` hosts only the static browser interface. Candidate records remain on each Windows PC; the site cannot access a PC's database unless its local VeriForm companion is running. Staff sign in to a local account configured on that PC.
 
-Start it from PowerShell in this folder:
+### Deploy the site to cPanel
 
-```powershell
-py -3 veriform_web.py
-```
+1. Enable HTTPS for `nelsonict.com.ng`.
+2. Upload the contents of `web/`, including the hidden `.htaccess` file, to the domain's document root (commonly `public_html/`).
+3. Use the site over HTTPS. The companion accepts requests only from the HTTPS `nelsonict.com.ng` and `www.nelsonict.com.ng` origins.
 
-The app opens in the browser and reads the database from the fixed path above. Stop the local server with Ctrl+C. It binds to `127.0.0.1` and does not expose student data to other computers on the network.
+This deployment uses static hosting; it does not put candidate data or staff accounts on cPanel and does not require PHP or MySQL.
 
-To install it as a PWA, open the local app in a supported browser such as Chrome or Edge and use the browser's **Install app** option (or the **Install app** button when available). The PWA caches only its static interface; the local server must be running to access student records.
-
-### Build a standalone Windows browser app
+### Build and run the Windows companion
 
 Build on Windows after installing the requirements:
 
 ```powershell
 py -3 -m pip install -r requirements.txt
-py -3 -m PyInstaller --noconfirm --onefile --console --collect-all reportlab --add-data "web;web" --name VeriFormBrowser veriform_web.py
+py -3 -m PyInstaller --noconfirm --onefile --console --collect-all reportlab --add-data "web;web" --name VeriFormCompanion veriform_web.py
 ```
 
-PyInstaller creates `dist\VeriFormBrowser.exe`. Copy it to the target Windows computer and run it; the target does not need Python or the listed packages. Keep the database at the fixed path above and keep the console window open while using the browser app.
+The executable is `dist\VeriFormCompanion.exe`. The target PC does not need Python or the listed packages. Confirm the database is at the fixed path above, then create a local staff account for the current Windows user:
+
+```powershell
+.\dist\VeriFormCompanion.exe --add-user
+```
+
+Use a unique password of at least 12 characters. The account's password hash is stored under that Windows user's `%LOCALAPPDATA%\VeriForm`; it is not uploaded to the website. Each Windows user who needs access must create an account on that PC.
+Repeat the `--add-user` command for each additional staff account on that Windows user profile.
+
+Start the companion:
+
+```powershell
+.\dist\VeriFormCompanion.exe
+```
+
+It opens the hosted site and must remain running while the user views or exports records. The browser only sees the database on the PC running the companion. Sign-in tokens stay in memory and expire after eight hours; the PWA caches only static site files.
+
+To install the PWA, visit `https://nelsonict.com.ng/` in Chrome or Edge and choose **Install app**. The companion must still be running to access student records.
+If the browser asks for permission to access the local network, allow it for the site so it can connect to the companion.
+
+The companion trusts the hosted site origin. Protect the cPanel account with strong credentials and multi-factor authentication, and review site changes before publishing; a compromised site could access a signed-in user's local records.
 
 ## Build
 
