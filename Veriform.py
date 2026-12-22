@@ -3,7 +3,7 @@ import sqlite3
 import csv
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 import io
 
 # ================== BRANDING ==================
@@ -70,6 +70,27 @@ def fetch_entries(centre_code=None):
         conn.close()
 
 
+def filter_entries_by_name(columns, rows, search_term):
+    search_value = search_term.strip().casefold()
+    if not search_value:
+        return rows
+
+    name_indexes = [
+        index for index, column in enumerate(columns)
+        if column.casefold() in {"surname", "firstname", "othername"}
+    ]
+    if not name_indexes:
+        raise sqlite3.OperationalError("Name columns were not found in Entries")
+
+    return [
+        row for row in rows
+        if any(
+            search_value in str(row[index] or "").casefold()
+            for index in name_indexes
+        )
+    ]
+
+
 def fetch_schools():
     conn = db()
     try:
@@ -81,6 +102,22 @@ def fetch_schools():
             GROUP BY c.CentreCode, c.Centre
             ORDER BY c.Centre COLLATE NOCASE
         """).fetchall()
+    finally:
+        conn.close()
+
+
+def fetch_centre_codes():
+    conn = db()
+    try:
+        cur = conn.cursor()
+        rows = cur.execute("""
+            SELECT DISTINCT CentreCode
+            FROM Entries
+            WHERE CentreCode IS NOT NULL
+              AND TRIM(CAST(CentreCode AS TEXT)) <> ''
+            ORDER BY CentreCode COLLATE NOCASE
+        """).fetchall()
+        return [row[0] for row in rows]
     finally:
         conn.close()
 
@@ -167,6 +204,34 @@ def format_entry_value(value):
     if isinstance(value, bytes):
         return f"[BLOB: {len(value)} bytes]"
     return str(value)
+
+
+def make_passport_thumbnail(image_blob):
+    image = None
+    invalid_image = False
+    if image_blob:
+        try:
+            with Image.open(io.BytesIO(image_blob)) as source:
+                source.load()
+                image = source.convert("RGB")
+                image.thumbnail((48, 64))
+        except (OSError, ValueError):
+            invalid_image = True
+
+    thumbnail = Image.new("RGB", (48, 64), "#f1f5f9")
+    if image is None:
+        draw = ImageDraw.Draw(thumbnail)
+        draw.rectangle((0, 0, 47, 63), outline="#cbd5e1")
+        draw.text(
+            (3, 27),
+            "Invalid" if invalid_image else "No image",
+            fill="#475569",
+        )
+    else:
+        left = (48 - image.width) // 2
+        top = (64 - image.height) // 2
+        thumbnail.paste(image, (left, top))
+    return thumbnail, invalid_image
 
 
 def export_school_pdf(centre_code, school_name, output_path):
@@ -405,7 +470,7 @@ class EntriesViewer(ctk.CTkToplevel):
             background="#ffffff",
             fieldbackground="#ffffff",
             foreground="#1e293b",
-            rowheight=32,
+            rowheight=72,
             borderwidth=0,
             font=("Segoe UI", 10),
         )
@@ -455,12 +520,32 @@ class EntriesViewer(ctk.CTkToplevel):
         self.centre_combo = ttk.Combobox(toolbar, state="readonly", width=34)
         self.centre_combo.pack(side="right", padx=4, pady=8)
 
+        search_bar = ctk.CTkFrame(self)
+        search_bar.pack(fill="x", padx=12, pady=(0, 8))
+        ctk.CTkLabel(search_bar, text="Search names:").pack(
+            side="left", padx=(10, 4), pady=8
+        )
+        self.name_search_entry = ctk.CTkEntry(
+            search_bar,
+            placeholder_text="Surname, first name, or other name",
+        )
+        self.name_search_entry.pack(
+            side="left", fill="x", expand=True, padx=4, pady=8
+        )
+        self.name_search_entry.bind("<Return>", self.search_students)
+        ctk.CTkButton(
+            search_bar, text="Search", width=90, command=self.search_students
+        ).pack(side="left", padx=(4, 2), pady=8)
+        ctk.CTkButton(
+            search_bar, text="Clear", width=80, command=self.clear_name_search
+        ).pack(side="left", padx=(2, 8), pady=8)
+
         table_frame = ctk.CTkFrame(self)
         table_frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
         self.tree = ttk.Treeview(
             table_frame,
-            show="headings",
+            show="tree headings",
             selectmode="browse",
             style="Veriform.Treeview",
         )
@@ -530,6 +615,7 @@ class EntriesViewer(ctk.CTkToplevel):
     def run_selected_task(self):
         task = self.task_combo.get()
         if task == "View All Entries":
+            self.name_search_entry.delete(0, "end")
             self.refresh_entries()
         elif task == "View Students by CentreNo":
             centre = self.selected_centre()
@@ -538,6 +624,7 @@ class EntriesViewer(ctk.CTkToplevel):
                     "Select a CentreNo", "Choose a CentreNo first.", parent=self
                 )
                 return
+            self.name_search_entry.delete(0, "end")
             self.refresh_entries(centre[0])
         elif task == "Export Centre TXT":
             self.save_centre_txt()
@@ -545,22 +632,38 @@ class EntriesViewer(ctk.CTkToplevel):
             self.save_school_pdf()
 
     def refresh_current_entries(self):
+        self.refresh_entries(
+            self.current_centre_code, self.name_search_entry.get()
+        )
+
+    def search_students(self, event=None):
+        self.refresh_current_entries()
+
+    def clear_name_search(self):
+        self.name_search_entry.delete(0, "end")
         self.refresh_entries(self.current_centre_code)
 
-    def refresh_entries(self, centre_code=None):
+    def refresh_entries(self, centre_code=None, search_name=""):
         try:
             columns, rows = fetch_entries(centre_code)
+            rows = filter_entries_by_name(columns, rows, search_name)
         except sqlite3.Error as exc:
             messagebox.showerror("Database Error", f"Could not load Entries:\n{exc}", parent=self)
             return
 
         self.current_centre_code = centre_code
         self.tree.delete(*self.tree.get_children())
-        record_summary = f"{len(rows)} records"
+        record_summary = f"{len(rows)} students"
         if centre_code is not None:
             record_summary += f" - CentreNo {centre_code}"
+        if search_name.strip():
+            record_summary += f" matching '{search_name.strip()}'"
         self.records_label.configure(text=record_summary)
         self.tree.configure(columns=columns)
+        self.tree.heading("#0", text="Passport", anchor="center")
+        self.tree.column(
+            "#0", width=82, minwidth=82, stretch=False, anchor="center"
+        )
         column_widths = {
             "CentreCode": 110,
             "CandID": 115,
@@ -594,12 +697,35 @@ class EntriesViewer(ctk.CTkToplevel):
                 column, width=width, minwidth=min(width, 90),
                 stretch=False, anchor="w",
             )
+        image_index = next(
+            (
+                index for index, column in enumerate(columns)
+                if column.casefold() == "image"
+            ),
+            None,
+        )
+        self.passport_images = []
+        invalid_image_count = 0
         for index, row in enumerate(rows):
+            passport_photo = None
+            if image_index is not None:
+                thumbnail, invalid_image = make_passport_thumbnail(row[image_index])
+                invalid_image_count += invalid_image
+                passport_photo = ImageTk.PhotoImage(thumbnail, master=self.tree)
+                self.passport_images.append(passport_photo)
             self.tree.insert(
                 "",
                 "end",
                 values=tuple(format_entry_value(value) for value in row),
+                image=passport_photo,
                 tags=("evenrow" if index % 2 == 0 else "oddrow",),
+            )
+        if invalid_image_count:
+            messagebox.showwarning(
+                "Passport Preview",
+                f"{invalid_image_count} passport images could not be decoded "
+                "and are marked Invalid.",
+                parent=self,
             )
 
     def save_centre_txt(self):
@@ -692,7 +818,7 @@ class StandardEntryMenu(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("Veriform - Standard Entry")
-        self.geometry("620x460")
+        self.geometry("620x520")
         self.resizable(False, False)
 
         header = ctk.CTkFrame(self, corner_radius=12)
@@ -732,11 +858,17 @@ class StandardEntryMenu(ctk.CTk):
         self.centre_entry.pack(pady=6)
         ctk.CTkButton(
             tasks,
+            text="Choose CentreNo from Entries",
+            width=340,
+            command=self.choose_centre_code,
+        ).pack(pady=(6, 2))
+        ctk.CTkButton(
+            tasks,
             text="View Candidates",
             width=340,
             height=44,
             command=self.view_school_candidates,
-        ).pack(pady=(12, 24))
+        ).pack(pady=(8, 24))
 
         footer = ctk.CTkFrame(self, corner_radius=10)
         footer.pack(fill="x", padx=24, pady=(0, 20))
@@ -749,6 +881,56 @@ class StandardEntryMenu(ctk.CTk):
 
     def open_candidate_editor(self):
         CandidatePassportEditor(self)
+
+    def choose_centre_code(self):
+        try:
+            centre_codes = fetch_centre_codes()
+        except sqlite3.Error as exc:
+            messagebox.showerror(
+                "Database Error", f"Could not load CentreNo values:\n{exc}", parent=self
+            )
+            return
+
+        if not centre_codes:
+            messagebox.showwarning(
+                "No CentreNo Values",
+                "No CentreCode values were found in Entries.",
+                parent=self,
+            )
+            return
+
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Choose CentreNo")
+        dialog.geometry("440x220")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        ctk.CTkLabel(
+            dialog,
+            text="Select a CentreNo from Entries",
+            font=ctk.CTkFont(size=16, weight="bold"),
+        ).pack(padx=20, pady=(24, 12))
+
+        centre_selector = ttk.Combobox(
+            dialog, values=centre_codes, state="readonly", width=34
+        )
+        centre_selector.pack(padx=20, pady=8)
+        centre_selector.current(0)
+
+        def use_selected_centre():
+            centre_code = centre_selector.get()
+            if not centre_code:
+                messagebox.showwarning(
+                    "Select a CentreNo", "Choose a CentreNo first.", parent=dialog
+                )
+                return
+            self.centre_entry.delete(0, "end")
+            self.centre_entry.insert(0, centre_code)
+            dialog.destroy()
+
+        ctk.CTkButton(
+            dialog, text="Use CentreNo", command=use_selected_centre
+        ).pack(padx=20, pady=(12, 20))
+        dialog.grab_set()
 
     def view_school_candidates(self):
         centre_code = self.centre_entry.get().strip()

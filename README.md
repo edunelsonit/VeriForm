@@ -6,7 +6,9 @@ VeriForm is a desktop app for editing candidate biodata and viewing or exporting
 
 - Load a candidate by CASS reference and edit biodata.
 - View every row and column in `Entries`.
+- Show passport-image thumbnails from the `Entries.Image` BLOB in the student list.
 - Filter the Entries view by CentreNo. In the database, CentreNo is stored in `Entries.CentreCode`.
+- Search the visible list by partial surname, first name, or other name; matching ignores case and keeps the selected CentreNo filter.
 - Export students for the selected CentreNo to a tab-separated `.txt` file with CentreNo, name, date of birth, NIN, and phone number.
 - Export a student roster for the selected centre to PDF.
 
@@ -55,7 +57,7 @@ py -3 Veriform.py
 The **Standard Entry** menu offers two paths:
 
 - **Update Student Data** opens the candidate biodata editor.
-- **View School Candidates** requires a CentreNo and opens the Entries table filtered to that centre.
+- **View School Candidates** requires a CentreNo and opens the Entries table filtered to that centre. If you do not know the code, choose **Choose CentreNo from Entries** to load unique codes directly from `Entries.CentreCode`.
 
 From the Entries window, choose a task and, where needed, select a CentreNo:
 
@@ -64,7 +66,9 @@ From the Entries window, choose a task and, where needed, select a CentreNo:
 - **Export Centre TXT** exports only the selected centre's students. The save dialog defaults to the Desktop when available.
 - **Export School PDF** exports the selected centre's roster.
 
-The table includes all Entries columns. Image BLOB values are displayed as their byte size rather than as raw binary.
+Use **Search names** to find students by surname, first name, or other name in the currently displayed list. Search is case-insensitive; **Clear** removes the name filter.
+
+The table includes all Entries columns, passport thumbnails, and the image BLOB byte size rather than raw binary. Missing images show a placeholder; unreadable images are marked and reported.
 
 ## Build
 
