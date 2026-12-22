@@ -397,11 +397,36 @@ class EntriesViewer(ctk.CTkToplevel):
         self.geometry("1320x760")
         self.minsize(900, 500)
 
+        style = ttk.Style(self)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure(
+            "Veriform.Treeview",
+            background="#ffffff",
+            fieldbackground="#ffffff",
+            foreground="#1e293b",
+            rowheight=32,
+            borderwidth=0,
+            font=("Segoe UI", 10),
+        )
+        style.configure(
+            "Veriform.Treeview.Heading",
+            background="#e2e8f0",
+            foreground="#0f172a",
+            font=("Segoe UI", 10, "bold"),
+            relief="flat",
+        )
+        style.map(
+            "Veriform.Treeview",
+            background=[("selected", "#2563eb")],
+            foreground=[("selected", "#ffffff")],
+        )
+
         toolbar = ctk.CTkFrame(self)
         toolbar.pack(fill="x", padx=12, pady=12)
 
         ctk.CTkLabel(
-            toolbar, text="All Entries", font=ctk.CTkFont(size=18, weight="bold")
+            toolbar, text="Student List", font=ctk.CTkFont(size=18, weight="bold")
         ).pack(side="left", padx=10, pady=8)
         self.records_label = ctk.CTkLabel(toolbar, text="")
         self.records_label.pack(side="left", padx=10)
@@ -433,7 +458,14 @@ class EntriesViewer(ctk.CTkToplevel):
         table_frame = ctk.CTkFrame(self)
         table_frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
-        self.tree = ttk.Treeview(table_frame, show="headings")
+        self.tree = ttk.Treeview(
+            table_frame,
+            show="headings",
+            selectmode="browse",
+            style="Veriform.Treeview",
+        )
+        self.tree.tag_configure("evenrow", background="#ffffff")
+        self.tree.tag_configure("oddrow", background="#f1f5f9")
         vertical_scrollbar = ttk.Scrollbar(
             table_frame, orient="vertical", command=self.tree.yview
         )
@@ -529,12 +561,45 @@ class EntriesViewer(ctk.CTkToplevel):
             record_summary += f" - CentreNo {centre_code}"
         self.records_label.configure(text=record_summary)
         self.tree.configure(columns=columns)
+        column_widths = {
+            "CentreCode": 110,
+            "CandID": 115,
+            "CASSRefNo": 155,
+            "NIN": 140,
+            "Surname": 150,
+            "FirstName": 150,
+            "OtherName": 150,
+            "DateOfBirth": 120,
+            "Sex": 75,
+            "Disability": 140,
+            "UseBraille": 100,
+            "Subject": 170,
+            "Cas": 190,
+            "Image": 135,
+            "eMail": 225,
+            "GSMNo": 135,
+            "Origin": 90,
+            "SponsorTypecode": 135,
+            "UserID": 160,
+            "DateRegistered": 170,
+            "DateLastAmmended": 180,
+            "PushedOnline": 125,
+            "DatePushedOnline": 170,
+            "LGAofOrigin": 130,
+        }
         for column in columns:
-            self.tree.heading(column, text=column)
-            self.tree.column(column, width=140, minwidth=80, stretch=False)
-        for row in rows:
+            width = column_widths.get(column, 145)
+            self.tree.heading(column, text=column, anchor="w")
+            self.tree.column(
+                column, width=width, minwidth=min(width, 90),
+                stretch=False, anchor="w",
+            )
+        for index, row in enumerate(rows):
             self.tree.insert(
-                "", "end", values=tuple(format_entry_value(value) for value in row)
+                "",
+                "end",
+                values=tuple(format_entry_value(value) for value in row),
+                tags=("evenrow" if index % 2 == 0 else "oddrow",),
             )
 
     def save_centre_txt(self):
